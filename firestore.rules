@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function tour(tid) { return get(/databases/$(database)/documents/tournaments/$(tid)).data; }
+
+    match /tournaments/{tid} {
+      // Читать ленту и турниры может любой.
+      allow read: if true;
+      // Создать турнир может любой вошедший, он становится организатором.
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      // Менять и удалять турнир может только организатор.
+      allow update: if signedIn() && resource.data.ownerId == request.auth.uid
+                    && request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      // Регистрации: каждый пишет свою, организатор может править и снимать любые.
+      match /regs/{nick} {
+        allow read: if true;
+        allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+                      && tour(tid).started == false;
+        allow update: if signedIn() && request.resource.data.uid == resource.data.uid
+                      && (resource.data.uid == request.auth.uid || tour(tid).ownerId == request.auth.uid);
+        allow delete: if signedIn()
+                      && (resource.data.uid == request.auth.uid || tour(tid).ownerId == request.auth.uid);
+      }
+
+      // Результаты партий: пишут организатор и участники турнира.
+      match /results/{key} {
+        allow read: if true;
+        allow write: if signedIn()
+                     && (tour(tid).ownerId == request.auth.uid || request.auth.uid in tour(tid).playerUids);
+      }
+    }
+  }
+}
