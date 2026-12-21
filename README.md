@@ -1,6 +1,6 @@
 # Шахматные турниры
 
-Один файл `index.html`. Работает на любом статическом хостинге.
+Один файл `index.html`, работает на любом статическом хостинге.
 
 Что умеет:
 - любой человек создаёт турнир и становится его организатором;
@@ -10,45 +10,201 @@
 - у каждой пары есть окно со статистикой и просмотром партии на доске;
 - внизу главной страницы лента всех турниров.
 
-## Запуск без сервера (одиночный режим)
+Что лежит в папке: `index.html` (сайт), `firestore.rules` (правила базы), `img/` (картинки для этой инструкции).
 
-Откройте `index.html` двойным щелчком. Турниры хранятся только в вашем браузере.
-Регистрироваться другие люди не смогут.
+> Картинки нарисованы схематично, это не снимки экрана. Названия кнопок на них те же, что в Firebase и Netlify (на английском). Оранжевая рамка показывает, куда нажать. Если интерфейс у вас выглядит немного иначе, ищите кнопку по названию.
 
-## Общий режим (Firebase, бесплатно)
+## Быстрый старт без сервера (одиночный режим)
 
-1. Откройте https://console.firebase.google.com, нажмите **Add project**, имя любое, Google Analytics можно выключить.
-2. **Build → Authentication → Get started → Sign-in method → Anonymous → Enable → Save**.
-3. **Build → Firestore Database → Create database**, режим **Production**, регион например `eur3` (Европа).
-4. Во вкладке **Rules** удалите всё, вставьте содержимое `firestore.rules`, нажмите **Publish**.
-5. Шестерёнка у **Project Overview → Project settings → Your apps → значок `</>` (Web)**. Назовите приложение, нажмите **Register app**. Скопируйте блок `firebaseConfig`.
-6. В начале `index.html` замените строку
+Откройте `index.html` двойным щелчком. Турниры хранятся только в вашем браузере, другие люди регистрироваться не смогут. Чтобы турниры были общими, пройдите шаги ниже.
 
-   `const FIREBASE_CONFIG = null;`
+---
 
-   на
+# Часть 1. Firebase (бесплатно)
 
-   ```
-   const FIREBASE_CONFIG = {
-     apiKey: "...",
-     authDomain: "...",
-     projectId: "...",
-     storageBucket: "...",
-     messagingSenderId: "...",
-     appId: "..."
-   };
-   ```
-7. Выложите `index.html` на хостинг (GitHub Pages или Netlify Drop).
-8. Если вход не работает: **Authentication → Settings → Authorized domains → Add domain**, добавьте адрес сайта (например `ваш-логин.github.io`).
+## Шаг 1. Создайте проект
 
-## Как это работает
+Откройте https://console.firebase.google.com и войдите аккаунтом Google.
+
+1. Нажмите **Create a project** (в старом виде кнопка называется **Add project**).
+2. Имя любое, например `chess-tournaments`.
+3. На вопросе про Google Analytics переведите выключатель в положение Off.
+4. Нажмите **Create project** и дождитесь сообщения, что проект готов.
+
+![Шаг 1](img/step-1.png)
+
+## Шаг 2. Включите анонимный вход
+
+Так каждый посетитель получает свой идентификатор без регистрации. По нему сайт понимает, кто организатор турнира.
+
+1. В левом меню откройте **Build → Authentication** и нажмите **Get started**.
+2. Откройте вкладку **Sign-in method**.
+3. В списке выберите **Anonymous**.
+4. Включите переключатель **Enable** и нажмите **Save**.
+
+![Шаг 2](img/step-2.png)
+
+## Шаг 3. Создайте базу данных
+
+1. В левом меню откройте **Build → Firestore Database**.
+2. Нажмите **Create database**.
+3. Регион выберите ближайший к вам, например `eur3` (Европа). Потом его не поменять.
+4. Режим выберите **Start in production mode** и нажмите **Create**.
+
+![Шаг 3](img/step-3.png)
+
+## Шаг 4. Вставьте правила доступа
+
+Правила решают, кто что может менять: организатор правит свой турнир, игрок регистрирует только себя.
+
+1. В Firestore откройте вкладку **Rules**.
+2. Выделите весь текст (Ctrl+A) и удалите.
+3. Вставьте правила из блока ниже (это содержимое файла `firestore.rules`).
+4. Нажмите **Publish**.
+
+![Шаг 4](img/step-4.png)
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function tour(tid) { return get(/databases/$(database)/documents/tournaments/$(tid)).data; }
+
+    match /tournaments/{tid} {
+      // Читать ленту и турниры может любой.
+      allow read: if true;
+      // Создать турнир может любой вошедший, он становится организатором.
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      // Менять и удалять турнир может только организатор.
+      allow update: if signedIn() && resource.data.ownerId == request.auth.uid
+                    && request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      // Регистрации: каждый пишет свою, организатор может править и снимать любые.
+      match /regs/{nick} {
+        allow read: if true;
+        allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+                      && tour(tid).started == false;
+        allow update: if signedIn() && request.resource.data.uid == resource.data.uid
+                      && (resource.data.uid == request.auth.uid || tour(tid).ownerId == request.auth.uid);
+        allow delete: if signedIn()
+                      && (resource.data.uid == request.auth.uid || tour(tid).ownerId == request.auth.uid);
+      }
+
+      // Результаты партий: пишут организатор и участники турнира.
+      match /results/{key} {
+        allow read: if true;
+        allow write: if signedIn()
+                     && (tour(tid).ownerId == request.auth.uid || request.auth.uid in tour(tid).playerUids);
+      }
+    }
+  }
+}
+```
+
+## Шаг 5. Скопируйте настройки подключения
+
+1. Нажмите на шестерёнку рядом с **Project Overview** и выберите **Project settings**.
+2. Прокрутите вниз до блока **Your apps** и нажмите значок **</>** (Web).
+3. Назовите приложение, например `chess-site`, нажмите **Register app**.
+4. Появится блок `const firebaseConfig = { ... }`. Скопируйте только то, что между фигурными скобками, вместе со скобками.
+
+![Шаг 5](img/step-5.png)
+
+Так выглядит блок (значения у вас будут свои):
+
+```js
+const firebaseConfig = {
+  apiKey: "AIza...",
+  authDomain: "chess-tournaments.firebaseapp.com",
+  projectId: "chess-tournaments",
+  storageBucket: "chess-tournaments.appspot.com",
+  messagingSenderId: "1234567890",
+  appId: "1:1234567890:web:abc123"
+};
+```
+
+## Шаг 6. Вставьте настройки в index.html
+
+Откройте `index.html` в VS Code или в Блокноте. В самом начале скрипта найдите строку `const FIREBASE_CONFIG = null;` и замените её на блок со своими значениями. Имя переменной должно остаться `FIREBASE_CONFIG` большими буквами, точка с запятой в конце тоже. Сохраните файл.
+
+![Шаг 6](img/step-6.png)
+
+Было:
+
+```js
+const FIREBASE_CONFIG = null;
+```
+
+Стало (подставьте свои значения):
+
+```js
+const FIREBASE_CONFIG = {
+  apiKey: "AIza...",
+  authDomain: "chess-tournaments.firebaseapp.com",
+  projectId: "chess-tournaments",
+  storageBucket: "chess-tournaments.appspot.com",
+  messagingSenderId: "1234567890",
+  appId: "1:1234567890:web:abc123"
+};
+```
+
+---
+
+# Часть 2. Выложите сайт в интернет
+
+## Шаг 7. Загрузите index.html на хостинг
+
+**Самый простой способ: Netlify Drop.**
+
+1. Создайте на компьютере пустую папку и положите в неё только `index.html`.
+2. Откройте https://app.netlify.com/drop и зарегистрируйтесь бесплатно (почтой или через GitHub).
+3. Перетащите папку в пунктирную область.
+4. Через несколько секунд появится адрес вида `что-то.netlify.app`. Это адрес вашего сайта.
+
+![Шаг 7](img/step-7.png)
+
+**Другой способ: GitHub Pages.**
+
+1. На github.com нажмите **New repository**, назовите его `chess`, выберите **Public**, нажмите **Create repository**.
+2. Нажмите **uploading an existing file**, перетащите `index.html`, нажмите **Commit changes**.
+3. Откройте **Settings → Pages**. В **Source** выберите **Deploy from a branch**, ветку `main`, папку `/ (root)`, нажмите **Save**.
+4. Через 1–2 минуты сайт откроется по адресу `https://ваш-логин.github.io/chess/`.
+
+## Шаг 8. Разрешите адрес сайта в Firebase
+
+Firebase пускает посетителей только с разрешённых адресов.
+
+1. Вернитесь в Firebase: **Build → Authentication → Settings**.
+2. Найдите раздел **Authorized domains** и нажмите **Add domain**.
+3. Вставьте адрес сайта без `https://` и без пути, например `что-то.netlify.app` или `ваш-логин.github.io`.
+4. Нажмите **Add**.
+
+![Шаг 8](img/step-8.png)
+
+## Шаг 9. Проверьте, что всё работает
+
+- Откройте свой сайт. Внизу страницы должна быть надпись «Вы вошли как гость…». Если там написано «Одиночный режим», сайт не видит Firebase.
+- Создайте тестовый турнир и откройте адрес сайта с телефона: турнир должен появиться в ленте.
+- Зарегистрируйте на телефоне свой ник chess.com. На компьютере он появится в списке участников сам.
+
+Если что-то не работает:
+
+- **Написано «Одиночный режим».** Настройки не вставлены или в них ошибка: проверьте кавычки, запятые и фигурные скобки.
+- **Пишет «Нет прав на это действие».** Правила не опубликованы: повторите шаг 4 и нажмите Publish.
+- **Не удалось подключиться к Firebase.** Не включён анонимный вход (шаг 2) или адрес сайта не добавлен в Authorized domains (шаг 8).
+
+---
+
+# Как это работает
 
 - Вход анонимный. Организатор определяется по устройству и браузеру. Если очистить данные браузера, права на свои турниры пропадут.
 - Результаты: игрок или организатор нажимает «Партия закончена», либо открытая страница сама раз в 45 секунд ищет в архиве chess.com партию между двумя игроками. Партия должна быть сыграна после начала тура, в выбранном формате (рапид, блиц и т. д.) и ещё не засчитана.
 - Партию chess.com показывает в архиве не сразу. Если не нашлась, подождите минуту.
 - Смотреть можно сыгранные партии: на доске с ходами и автопроигрыванием. Ход партии «вживую» публичный API chess.com не отдаёт, в окне есть только метка «в сети» и ссылка на профиль игроков.
 
-## Ограничения
+# Ограничения
 
 - Ник не привязан к человеку: кто первый зарегистрировал ник, тот его и занял. Организатор может снять любого игрока.
 - Результаты пишет браузер игрока, поэтому технически подкованный игрок мог бы записать фальшивый результат. Каждая партия хранит ссылку на chess.com, так что проверить можно в одно нажатие.
